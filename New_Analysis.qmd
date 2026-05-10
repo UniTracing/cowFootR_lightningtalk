@@ -1,0 +1,190 @@
+---
+title: "Cow Carbon Footprint Analysis"
+author: "Jace Prince"
+format: pdf
+---
+
+```{r setup, include=FALSE}
+#| echo: false
+library(cowfootR)
+library(ggplot2)
+library(dplyr)
+library(knitr)
+
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.align = "center")
+```
+
+```{r}
+boundaries <- set_system_boundaries("farm_gate")
+
+herd_data <- list(
+  dairy_cows_milking = 450,
+  dairy_cows_dry = 50,
+  annual_milk_litres = 5500000,
+  fat_percent = 3.5,
+  protein_percent = 3.1
+)
+
+energy_data <- list(
+  diesel_litres = 45000,
+  electricity_kwh = 320000,
+  country = "US"
+)
+
+feed_data <- list(
+  concentrate_kg = 1800000, 
+  grain_dry_kg = 600000,
+  dry_matter_intake_cows = 24.5,
+  ym_percent = 6.0
+)
+```
+
+```{r}
+#| echo: false
+energy_green <- calc_emissions_energy(
+  diesel_l = 0,       
+  electricity_kwh = 0,  
+  country = "US",
+  boundaries = boundaries
+)
+
+total_results <- calc_total_emissions(
+  enteric_cows,
+  manure_emissions,
+  soil_emissions,
+  energy_emissions,
+  input_emissions
+)
+
+total_mitigated <- calc_total_emissions(
+  list(source = "enteric", co2eq_kg = total_results$breakdown["enteric"]),
+  manure_emissions, 
+  list(source = "soil", co2eq_kg = 0),  
+  energy_green, 
+  input_emissions
+)
+
+manure_emissions <- calc_emissions_manure(
+  n_cows = 700, 
+  manure_system = "liquid_storage",
+  tier = 2, 
+  climate = "temperate", 
+  boundaries = boundaries
+)
+
+energy_emissions <- calc_emissions_energy(
+  diesel_l = 45000, electricity_kwh = 320000, country = "US", boundaries = boundaries
+)
+
+input_emissions <- calc_emissions_inputs(
+  conc_kg = 1800000, feed_grain_dry_kg = 600000, region = "global", boundaries = boundaries
+)
+
+total_results <- calc_total_emissions(
+  enteric_cows,
+  manure_emissions,
+  soil_emissions, 
+  energy_emissions,
+  input_emissions
+)
+```
+
+```{r}
+#| echo: false
+emission_df <- data.frame(
+  Source = names(total_results$breakdown),
+  Emissions = as.numeric(total_results$breakdown)
+) %>% mutate(Percentage = round(Emissions / sum(Emissions) * 100, 1))
+
+hotspot_p <- ggplot(emission_df, aes(x = reorder(Source, Emissions), y = Emissions, fill = Source)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = paste0(Percentage, "%")), hjust = -0.1, color = "white") +
+  coord_flip() +
+  scale_fill_manual(values = c("#2d5a27", "#8b4513", "#4a6741", "#1e293b", "#64748b")) +
+  theme_minimal() +
+  labs(title = "Hotspot Analysis", x = "", y = "kg CO2eq / Year")
+
+print(hotspot_p)
+
+ggsave("plot_hotspots.png", plot = hotspot_p, width = 8, height = 5, dpi = 300)
+```
+
+```{r}
+#| echo: false
+milk_intensity <- calc_intensity_litre(
+  total_emissions = total_results,
+  milk_litres = 5500000, fat = 3.5, protein = 3.1
+)
+
+kpi_table <- data.frame(
+  Indicator = c("Total Footprint", "Milk Intensity", "Area Intensity"),
+  Value = c(
+    paste(round(total_results$total_co2eq / 1000), "Tonnes"),
+    paste(round(milk_intensity$intensity_co2eq_per_kg_fpcm, 3), "kg/kg FPCM"),
+    paste(round(total_results$total_co2eq / 60), "kg/ha")
+  )
+)
+kable(kpi_table)
+```
+
+```{r}
+#| echo: false
+energy_emissions <- calc_emissions_energy(
+  diesel_l = 45000, 
+  electricity_kwh = 320000,
+  country = "US"
+)
+
+total_mitigated <- calc_total_emissions(
+  list(source = "enteric", co2eq_kg = total_results$breakdown["enteric"]),
+  manure_emissions, list(source="soil", co2eq_kg=0), 
+  energy_green, input_emissions
+)
+
+reduction <- round((1 - (total_mitigated$total_co2eq / total_results$total_co2eq)) * 100, 1)
+```
+
+```{r}
+#| echo: false
+detailed_df <- data.frame(
+  Component = c("Cows (Ent)", "Young (Ent)", "Slurry", "Feed", "Energy"),
+  Value = c(enteric_cows$co2eq_kg, enteric_young$co2eq_kg, 
+            manure_emissions$co2eq_kg, input_emissions$total_co2eq_kg, 
+            energy_emissions$co2eq_kg)
+)
+
+stacked_p <- ggplot(detailed_df, aes(x = "North-Crest Dairy", y = Value, fill = Component)) +
+  geom_col(width = 0.5) +
+  scale_fill_brewer(palette = "Set2") +
+  theme_minimal() +
+  labs(title = "Detailed Stacked Breakdown", x = "", y = "kg CO2e")
+
+print(stacked_p)
+
+ggsave("plot_stacked_detail.png", plot = stacked_p, width = 8, height = 6, dpi = 300)
+```
+
+```{r}
+#| echo: false
+comparison_df <- data.frame(
+  Scenario = c("Baseline", "Mitigated"),
+  Total_CO2e = c(total_results$total_co2eq / 1000, total_mitigated$total_co2eq / 1000)
+)
+
+comparison_p <- ggplot(comparison_df, aes(x = Scenario, y = Total_CO2e, fill = Scenario)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = paste(round(Total_CO2e), "t")), vjust = -0.5, size = 5) +
+  scale_fill_manual(values = c("#64748b", "#2d5a27")) + 
+  theme_minimal() +
+  labs(
+    title = "Climate Action Impact",
+    subtitle = "Reduction from Renewable Energy & Feed Efficiency",
+    x = "",
+    y = "Total Tonnes CO2e / Year"
+  ) +
+  ylim(0, max(comparison_df$Total_CO2e) * 1.1) 
+
+print(comparison_p)
+
+ggsave("plot_mitigation_comparison.png", plot = comparison_p, width = 8, height = 5, dpi = 300)
+```
